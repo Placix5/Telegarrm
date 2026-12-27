@@ -24,6 +24,8 @@ Estructura recomendada, todo en el mismo disco para que pasar lo descargado a la
 ```
 Jellyfin, Plex o Emby solo necesitan leer `peliculas/` y `series/`.
 
+Puedes añadir más rutas para cada tipo en *Ajustes*. En Docker deben estar montadas dentro del contenedor con sus rutas correspondientes; en la instalación nativa el servicio necesita permisos de escritura para cada una. La primera ruta de cada tipo es el destino predeterminado del seguimiento automático.
+
 ## Contraseña de la web
 La web y toda la API piden contraseña. Hay un solo usuario y una sola contraseña.
 

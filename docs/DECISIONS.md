@@ -65,6 +65,7 @@ Formato: **Contexto** (qué problema había), **Decisión**, **Alternativas desc
 | [D-057](#d-057-qué-hay-dentro-de-los-comprimidos) | Qué hay dentro de los comprimidos | Vigente |
 | [D-058](#d-058-resubidas-de-la-misma-versión) | Resubidas de la misma versión | Vigente |
 | [D-059](#d-059-mensajes-borrados-en-los-canales) | Mensajes borrados en los canales | Vigente |
+| [D-061](#d-061-varias-bibliotecas-de-descarga) | Varias bibliotecas de descarga | Vigente |
 
 ---
 
@@ -1113,3 +1114,11 @@ Formato: **Contexto** (qué problema había), **Decisión**, **Alternativas desc
 - **Consecuencias**:
   - La primera vez, 29 RAR de series más (7 en *Canal Principal* y 22 en Canal Anime, entre ellos los 7 de *Sargento Keroro*), con unas decenas de lecturas pequeñas cada uno. Ningún 7z: los que hay son películas.
   - Un 7z se lista con 7-Zip; si falta, se reintenta cada hora y se avisa en el registro.
+
+## D-061: Varias bibliotecas de descarga
+*20/12/2026*
+
+- **Contexto**: una instalación puede necesitar varias carpetas de películas o series y elegir en cuál guardar cada descarga.
+- **Decisión**: conservar las rutas originales como predeterminadas y permitir rutas adicionales por tipo. Cada descarga manual o por lote guarda la ruta elegida; el seguimiento usa la primera ruta configurada.
+- **Alternativas descartadas**: cambiar el destino de las descargas pendientes al modificar ajustes podría llevar archivos a una biblioteca inesperada.
+- **Consecuencias**: si se quita una ruta de destino pendiente, la importación falla sin cambiar de destino. Las rutas adicionales se incluyen al buscar, revisar y borrar archivos de la biblioteca.

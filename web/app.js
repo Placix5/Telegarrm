@@ -905,6 +905,15 @@ function seriesBox(item) {
       (missing.files !== missing.episodes ? ` (en ${plural(missing.files, "archivo", "archivos")})` : "")],
     ["Tamaño", formatSize(missing.size)], ["Calidad", quality]];
     if (library.owned) facts.push(["Ya tienes", `${formatNumber(library.owned)} de ${plural(library.episodes, "episodio", "episodios")}`]);
+    let root;
+    try {
+      root = await chooseLibrary("series");
+    } catch (e) {
+      toastError(e.message);
+      return;
+    }
+    if (root === null) return;
+    facts.push(["Biblioteca", root]);
     const ok = await confirmDialog({
       title: library.owned ? "Descargar los episodios que faltan" : "Descargar la serie completa",
       text: `Se pondrán en cola de «${item.title}» los episodios que no tienes. Se descargan de uno en uno y, al terminar cada uno, pasa a la biblioteca.`,
@@ -915,7 +924,7 @@ function seriesBox(item) {
     button.disabled = true;
     try {
       await api(`/api/catalog/${item.chat_id}/${item.anchor_id}/download`, {
-        method: "POST", body: JSON.stringify({ max_quality: select.value }),
+        method: "POST", body: JSON.stringify({ max_quality: select.value, library_root: root }),
       });
     } catch (e) {
       toastError(e.message);
@@ -977,6 +986,7 @@ function downloadButton(release, compact) {
     button.disabled = true;
     if (download && download.status === "failed") await downloadAction(download.id, "retry", "POST");
     else await enqueue(release);
+    applyButtonState(button);
   });
   applyButtonState(button);
   return button;
@@ -1010,7 +1020,11 @@ function updateDownloadButtons() {
 
 async function enqueue(release) {
   try {
-    await api("/api/downloads", { method: "POST", body: JSON.stringify({ chat_id: release.chat_id, message_id: release.message_id }) });
+    const root = await chooseLibrary(currentDetail.kind);
+    if (root === null) return;
+    await api("/api/downloads", { method: "POST", body: JSON.stringify({
+      chat_id: release.chat_id, message_id: release.message_id, library_root: root,
+    }) });
   } catch (e) {
     toastError(e.message);
   }
@@ -1269,7 +1283,7 @@ function toastError(message) {
 
 // Confirmación con el estilo de la página (D-044), en lugar de la del navegador: título, explicación y
 // un resumen de lo que se va a hacer. Devuelve una promesa con true si se acepta. Esc o pulsar fuera cancela.
-function confirmDialog({ title, text, facts = [], confirmText = "Aceptar", cancelText = "Cancelar", danger = false }) {
+function confirmDialog({ title, text, facts = [], content = null, confirmText = "Aceptar", cancelText = "Cancelar", danger = false }) {
   const dialog = $("dialog");
   if (dialog.open) dialog.close("cancel");  // Uno cada vez: el anterior se da por cancelado
   $("dialog-title").textContent = title;
@@ -1281,6 +1295,7 @@ function confirmDialog({ title, text, facts = [], confirmText = "Aceptar", cance
     for (const [key, value] of facts) list.append(el("dt", "", key), el("dd", "", value));
     body.append(list);
   }
+  if (content) body.append(content);
   const ok = $("dialog-ok");
   ok.textContent = confirmText;
   ok.className = danger ? "danger-solid" : "";
@@ -1363,6 +1378,42 @@ async function checkEvents(lastId) {
 
 const PATH_FIELDS = ["download_dir", "movies_dir", "series_dir"];
 
+function extraDirRow(path) {
+  const row = el("div", "field");
+  const input = el("input");
+  input.value = path;
+  input.placeholder = "/srv/media/otra-biblioteca";
+  input.spellcheck = false;
+  input.setAttribute("aria-label", "Ruta de biblioteca adicional");
+  const remove = el("button", "secondary small", "Quitar biblioteca");
+  remove.type = "button";
+  remove.addEventListener("click", () => row.remove());
+  row.append(input, remove);
+  return row;
+}
+
+for (const kind of ["movies", "series"]) {
+  $(`add-${kind}-dir`).addEventListener("click", () => $(`extra-${kind}-dirs`).append(extraDirRow("")));
+}
+
+async function chooseLibrary(kind) {
+  const settings = await api("/api/settings");
+  const field = kind === "series" ? "series" : "movies";
+  const roots = [settings[`${field}_dir`], ...settings[`extra_${field}_dirs`]].filter(Boolean);
+  if (!roots.length) throw new Error("Define una biblioteca para este contenido en Ajustes.");
+  if (roots.length === 1) return roots[0];
+  const label = el("label", "", "Biblioteca de destino");
+  const select = el("select");
+  for (const root of roots) {
+    const option = el("option", "", root);
+    option.value = root;
+    select.append(option);
+  }
+  label.append(select);
+  const ok = await confirmDialog({ title: "Elegir biblioteca", content: label, confirmText: "Continuar" });
+  return ok ? select.value : null;
+}
+
 function setFieldStatus(field, text, cls) {
   const node = $(`status-${field}`);
   node.textContent = text || "";
@@ -1371,6 +1422,10 @@ function setFieldStatus(field, text, cls) {
 
 function renderSettings(data) {
   for (const field of PATH_FIELDS) $(`set-${field}`).value = data[field] || "";
+  for (const kind of ["movies", "series"]) {
+    $(`extra-${kind}-dirs`).replaceChildren(...data[`extra_${kind}_dirs`].map(extraDirRow));
+    setFieldStatus(`extra_${kind}_dirs`, "");
+  }
   $("set-download_dir").placeholder = `${data.default_download_dir} (predeterminado)`;
   $("set-min_free_gb").value = Math.round(data.min_free_bytes / 1e9);
   $("set-keep_replaced").checked = data.keep_replaced;
@@ -1402,7 +1457,7 @@ function renderSettings(data) {
 let libraryData = null;
 const libraryOpen = new Map();  // "tipo/carpeta" desplegada -> sus archivos (null mientras cargan)
 
-const libraryKey = (kind, work) => `${kind}/${work.folder}`;
+const libraryKey = (kind, work) => JSON.stringify([kind, work.library_root, work.folder]);
 const episodeCode = (file) => `${file.season}x${String(file.episode).padStart(2, "0")}` +
   (file.episode_end ? `-${String(file.episode_end).padStart(2, "0")}` : "");
 
@@ -1434,17 +1489,17 @@ function renderLibrary() {
   const query = normalize($("library-search").value.trim());
   const matches = (work) => !query || normalize(`${work.folder} ${work.item ? work.item.title : ""}`).includes(query);
   let total = 0;
-  for (const [kind, listId, works, root] of [["series", "library-series", libraryData.series, libraryData.series_dir],
-    ["movie", "library-movies", libraryData.movies, libraryData.movies_dir]]) {
+  for (const [kind, listId, works, roots] of [["series", "library-series", libraryData.series, libraryData.series_roots],
+    ["movie", "library-movies", libraryData.movies, libraryData.movies_roots]]) {
     total += works.reduce((sum, work) => sum + work.size, 0);
     const list = $(listId);
     const visible = works.filter(matches);
-    if (!root) {
+    if (!roots.length) {
       list.replaceChildren(el("li", "hint", "Sin carpeta: defínela en Ajustes."));
       continue;
     }
     if (!visible.length) {
-      list.replaceChildren(el("li", "hint", works.length ? "Nada coincide con la búsqueda." : `Vacía (${root}).`));
+      list.replaceChildren(el("li", "hint", works.length ? "Nada coincide con la búsqueda." : "Bibliotecas vacías."));
       continue;
     }
     list.replaceChildren(...visible.map((work) => libraryWorkElement(kind, work)));
@@ -1457,7 +1512,8 @@ function libraryWorkElement(kind, work) {
   const li = el("li", "library-work");
   const head = el("div", "library-head");
   const info = el("div", "library-info");
-  info.append(el("div", "library-title", work.folder), el("div", "hint", libraryWorkMeta(kind, work)));
+  info.append(el("div", "library-title", work.folder), el("div", "hint", libraryWorkMeta(kind, work)),
+    el("div", "hint", work.library_root));
   const actions = el("div", "library-actions");
   if (work.item) {
     const link = el("a", "", "Ficha");
@@ -1476,7 +1532,7 @@ function libraryWorkElement(kind, work) {
     libraryOpen.set(key, null);
     renderLibrary();
     try {
-      const data = await api(`/api/library/files?kind=${kind}&folder=${encodeURIComponent(work.folder)}`);
+      const data = await api(`/api/library/files?kind=${kind}&folder=${encodeURIComponent(work.folder)}&library_root=${encodeURIComponent(work.library_root)}`);
       libraryOpen.set(key, data.files);
     } catch (e) {
       libraryOpen.delete(key);
@@ -1564,7 +1620,7 @@ async function deleteFromLibrary(kind, work, paths, { title, text, facts }) {
   if (!ok) return;
   try {
     const result = await api("/api/library/delete", {
-      method: "POST", body: JSON.stringify({ kind, folder: work.folder, paths }),
+      method: "POST", body: JSON.stringify({ kind, folder: work.folder, paths, library_root: work.library_root }),
     });
     const extra = result.downloads ? ` ${plural(result.downloads, "descarga pasa", "descargas pasan")} a «Borrada».` : "";
     showToast("Borrado de la biblioteca",
@@ -1575,7 +1631,7 @@ async function deleteFromLibrary(kind, work, paths, { title, text, facts }) {
   if (paths.length === 1 && paths[0] === "") libraryOpen.delete(libraryKey(kind, work));
   else if (libraryOpen.has(libraryKey(kind, work))) {
     try {
-      const data = await api(`/api/library/files?kind=${kind}&folder=${encodeURIComponent(work.folder)}`);
+      const data = await api(`/api/library/files?kind=${kind}&folder=${encodeURIComponent(work.folder)}&library_root=${encodeURIComponent(work.library_root)}`);
       libraryOpen.set(libraryKey(kind, work), data.files);
     } catch (e) {
       libraryOpen.delete(libraryKey(kind, work));  // Ya no queda nada en la carpeta
@@ -1634,6 +1690,9 @@ $("settings-form").addEventListener("submit", async (event) => {
   const button = $("settings-save");
   const body = { min_free_gb: Number($("set-min_free_gb").value), keep_replaced: $("set-keep_replaced").checked };
   for (const field of PATH_FIELDS) body[field] = $(`set-${field}`).value.trim();
+  for (const kind of ["movies", "series"]) {
+    body[`extra_${kind}_dirs`] = Array.from($(`extra-${kind}-dirs`).querySelectorAll("input"), (input) => input.value.trim());
+  }
 
   button.disabled = true;
   message.hidden = true;

@@ -43,6 +43,7 @@ Formato real visto: canales de una serie con una ficha (foto + pie con título, 
 
 ## Fase 3: Descargas (completada)
 - [x] **Rutas** de la biblioteca y del búfer configurables desde la web (`settings`).
+- [x] Varias bibliotecas por tipo y selección de destino al descargar (D-061).
 - [x] **Elegir versión**: la web ofrece las versiones de cada película o episodio (4K HDR, 1080p, REMUX…) y, en las series, la temporada completa en una versión.
 - [x] **Cola persistente** (tablas `downloads` y `download_parts`) con un trabajador: progreso, reintentos, reanudación tras reiniciar, cancelación y comprobación de espacio libre (D-031).
 - [x] **Ajustes** en la web: búfer de descargas de TDLib, bibliotecas y espacio libre mínimo (D-032).

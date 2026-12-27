@@ -35,17 +35,17 @@ Los errores se devuelven como `{"error": "..."}` con el código HTTP correspondi
 | `GET /api/channels/{id}/topics` | Temas de un grupo con temas, con cuántos mensajes tiene cada uno |
 | `GET /api/catalog` | Obras (series y películas) de todos los canales: título, títulos alternativos, año, versiones disponibles (`qualities`, `hdr`), idiomas, géneros, temas, `airing` (en emisión), `followed` (en seguimiento), temporadas, episodios, tamaño en bytes y datos de TMDB. Las que tienen la misma ficha de TMDB van juntas, con la de cada canal en `sources` |
 | `GET /api/catalog/{chat}/{ficha}` | Obra completa: sinopsis, ficha original, seguimiento (`follow`), la misma obra en otros canales (`sources`) y sus archivos lógicos (`releases`) con calidad, HDR, etiquetas de versión, temporada y episodio, y sus partes. Un pack de temporada ([D-056](DECISIONS.md)) tiene `episode` a null, `season_pack: true`, `season` (null si trae varias temporadas), `pack_episodes` (`[[temporada, episodio], ...]`, o null si no se sabe) y `pack_listed` (true si eso sale de su índice, [D-057](DECISIONS.md)). Vale cualquier ficha de la obra |
-| `POST /api/catalog/{chat}/{ficha}/download` | `{"max_quality": ""}`: en una serie, pone en cola los episodios que faltan (la mejor versión de cada uno). Si no se tiene ninguno, la serie completa. 409 si no cabe en la biblioteca. La ficha de una serie trae el resumen en `library` |
+| `POST /api/catalog/{chat}/{ficha}/download` | `{"max_quality": "", "library_root": "/ruta"}`: en una serie, pone en cola los episodios que faltan. La raíz opcional debe estar configurada para series; si se omite usa la primera. 409 si no cabe en la biblioteca. La ficha trae el resumen en `library` |
 | `POST /api/releases/{chat}/{mensaje}/probe` | Calidad real de un archivo del catálogo leyendo solo sus primeros MB ([D-042](DECISIONS.md)): `{"quality", "hdr"}`, o 409 con el motivo. La ficha trae el resultado en `releases[].probe` y lo que ya hay en la biblioteca en `on_disk` |
 | `GET /api/catalog/{chat}/{ficha}/poster` | Portada: la foto de la ficha (de Telegram) o, si no hay, la carátula de TMDB; se guardan tras la primera vez |
 | `GET /api/downloads` | Cola de descargas con su progreso (`downloaded_size`, `bytes_per_second`, `import_percent`, `library_path`; `status`: queued, downloading, importing, completed —en la biblioteca—, failed, cancelled, replaced —sustituida por una versión mejor—, deleted —borrada de la biblioteca—), su origen (`origin`: manual o auto) y las descargas a las que sustituye (`replaces`) |
-| `POST /api/downloads` | `{"chat_id": -100..., "message_id": ...}` (cualquier parte de un archivo del catálogo): 201, o 409 si ya está en la cola o descargado |
+| `POST /api/downloads` | `{"chat_id": -100..., "message_id": ..., "library_root": "/ruta"}` (cualquier parte de un archivo del catálogo): la raíz opcional debe estar configurada para su tipo; si se omite usa la primera. 201, o 409 si ya está en la cola o descargado |
 | `POST /api/downloads/{id}/cancel` | Cancelar (borra lo descargado a medias) |
 | `POST /api/downloads/{id}/retry` | Reintentar una descarga fallida o cancelada |
 | `DELETE /api/downloads/{id}` | Quitar de la lista una descarga terminada, sustituida, borrada, fallida o cancelada (los archivos de la biblioteca no se tocan) |
-| `GET /api/library` | Lo que hay en las bibliotecas ([D-052](DECISIONS.md)): por cada carpeta, título, año, `tmdb_id`, tamaño, archivos, temporadas con sus episodios y su ficha del catálogo (`item`) si la tiene |
-| `GET /api/library/files?kind=series\|movie&folder=...` | Archivos de una carpeta de la biblioteca, con su ruta relativa, tamaño, episodio y calidad según el nombre |
-| `POST /api/library/delete` | `{"kind": "series", "folder": "...", "paths": ["Season 01"]}` (`[""]` = la carpeta entera): borra de la biblioteca, solo archivos normales dentro de ella ([D-052](DECISIONS.md)). Devuelve `{"files", "bytes", "downloads"}` |
+| `GET /api/library` | Lo que hay en las bibliotecas ([D-052](DECISIONS.md)); cada obra incluye `library_root`, y `series_roots` y `movies_roots` contienen las rutas configuradas |
+| `GET /api/library/files?kind=series\|movie&folder=...&library_root=...` | Archivos de una carpeta; si se omite la raíz, usa la primera del tipo |
+| `POST /api/library/delete` | `{"kind": "series", "library_root": "/ruta", "folder": "...", "paths": ["Season 01"]}` (`[""]` = la carpeta entera): borra solo dentro de la raíz configurada. Si se omite la raíz, usa la primera. Devuelve `{"files", "bytes", "downloads"}` |
 | `POST /api/library/scan` | Revisar la biblioteca ([D-051](DECISIONS.md)): `{"checked", "moved", "missing": [{"id", "description"}]}`. Lo movido se apunta; lo que ya no está pasa a `deleted`. 503 mientras el catálogo se calcula al arrancar |
 | `GET /api/follows` | Obras seguidas: calidad máxima (`max_quality`), desde cuándo (`created_at`) y su ficha actual en el catálogo (`found` = sigue en él) |
 | `POST /api/follows` | `{"chat_id": -100..., "anchor_id": ..., "max_quality": ""}` (`""` = la mejor, `"1080p"` o `"720p"`): seguir una obra; 409 si ya se sigue |
@@ -53,7 +53,7 @@ Los errores se devuelven como `{"error": "..."}` con el código HTTP correspondi
 | `DELETE /api/follows/{id}` | Dejar de seguir (lo descargado se queda) |
 | `GET /api/activity?before={id}` | Historial de actividad, del más reciente al más antiguo, de 100 en 100, con enlace a la obra (`item`) |
 | `GET /api/settings` | Ajustes, con la comprobación de cada ruta (escritura, espacio libre), si búfer y bibliotecas comparten disco y si hace falta reiniciar |
-| `PUT /api/settings` | `{"download_dir", "movies_dir", "series_dir", "min_free_gb", "keep_replaced"}`: valida antes de guardar (400 con el motivo por campo) |
+| `PUT /api/settings` | `{"download_dir", "movies_dir", "series_dir", "extra_movies_dirs", "extra_series_dirs", "min_free_gb", "keep_replaced"}`: las rutas adicionales son listas de rutas absolutas existentes y escribibles; valida antes de guardar (400 con el motivo por campo) |
 | `POST /api/restart` | Parada ordenada y reinicio (sale con el código 75; systemd o Docker lo vuelven a arrancar) |
 
 Ejemplo de `/api/status`:

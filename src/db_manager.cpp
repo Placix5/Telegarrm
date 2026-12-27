@@ -211,6 +211,9 @@ constexpr Migration kMigrations[] = {
             PRIMARY KEY (chat_id, message_id)
         ) WITHOUT ROWID;
     )SQL"},
+    {11, R"SQL(
+        ALTER TABLE downloads ADD COLUMN library_root TEXT NOT NULL DEFAULT '';
+    )SQL"},
 };
 
 // Finaliza automáticamente las sentencias preparadas.
@@ -339,7 +342,7 @@ std::int64_t now() {
 constexpr const char* kSelectDownload = R"SQL(
     SELECT id, chat_id, message_id, title, kind, season, episode, episode_end, name, quality, hdr, tags,
            archive, total_size, downloaded_size, status, error, created_at, updated_at, library_path,
-           origin, follow_id, replaces, library_files
+           origin, follow_id, replaces, library_files, library_root
     FROM downloads
 )SQL";
 
@@ -375,6 +378,7 @@ DbManager::Download readDownload(sqlite3_stmt* stmt) {
         }
     }
     d.libraryFiles = splitLines(columnText(stmt, 23));
+    d.libraryRoot = columnText(stmt, 24);
     return d;
 }
 
@@ -1098,8 +1102,8 @@ DbManager::AddDownloadResult DbManager::addDownload(const Download& d) {
     )SQL");
     StmtPtr insert = prepare(db_.get(), R"SQL(
         INSERT INTO downloads (chat_id, message_id, title, kind, season, episode, episode_end, name, quality, hdr,
-                               tags, archive, total_size, status, created_at, updated_at, origin, follow_id, replaces)
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 'queued', ?14, ?14, ?15, ?16, ?17);
+                               tags, archive, total_size, status, created_at, updated_at, origin, follow_id, replaces, library_root)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 'queued', ?14, ?14, ?15, ?16, ?17, ?18);
     )SQL");
     StmtPtr insertPart = prepare(db_.get(), R"SQL(
         INSERT INTO download_parts (download_id, message_id, number, file_name, size) VALUES (?1, ?2, ?3, ?4, ?5);
@@ -1140,6 +1144,7 @@ DbManager::AddDownloadResult DbManager::addDownload(const Download& d) {
     bindText(insert.get(), 15, origin);
     bindOptionalInt64(insert.get(), 16, d.followId);
     bindText(insert.get(), 17, replaces);
+    bindText(insert.get(), 18, d.libraryRoot);
     if (sqlite3_step(insert.get()) != SQLITE_DONE) {
         logError(db_.get(), "añadir la descarga");
         return result;

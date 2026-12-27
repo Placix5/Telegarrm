@@ -74,6 +74,7 @@ struct DiskVideo {
 std::string findWorkFolder(const std::string& root, const WorkInfo& work);
 // Vídeos de la carpeta de una obra (y de sus subcarpetas "Season NN")
 std::vector<DiskVideo> videosOnDisk(const std::string& root, const WorkInfo& work);
+std::vector<DiskVideo> videosOnDisk(const std::vector<std::string>& roots, const WorkInfo& work);
 // probeVideo con caché en memoria por ruta, tamaño y fecha de modificación
 std::optional<VideoInfo> probeVideoCached(const std::string& path);
 

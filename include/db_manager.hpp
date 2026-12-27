@@ -126,6 +126,7 @@ public:
         std::int64_t createdAt = 0;
         std::int64_t updatedAt = 0;
         std::string libraryPath;  // Carpeta de la obra en la biblioteca, al terminar
+        std::string libraryRoot;  // Destino elegido al poner la descarga en cola
         std::vector<std::string> libraryFiles;  // Archivos que colocó en la biblioteca (D-037)
         std::string origin = "manual";          // manual / auto (la pidió el seguimiento)
         std::optional<std::int64_t> followId;   // Obra seguida que la pidió

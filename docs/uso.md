@@ -63,11 +63,14 @@ Elige qué canales y grupos de tu cuenta de Telegram vigilar. Al añadir uno, Te
 ## Ajustes
 - **Búfer de descargas**: donde se descargan los archivos antes de pasar a la biblioteca. Mejor en el mismo disco que la biblioteca: así el paso es instantáneo.
 - **Bibliotecas de películas y de series**.
+- **Bibliotecas adicionales**: añade tantas rutas de películas o series como necesites. Al descargar, elige el destino si hay más de una ruta para ese tipo. La primera ruta es la predeterminada para el seguimiento automático.
 - **Espacio libre mínimo**.
 - **Conservar la versión anterior** al mejorar una descarga.
 - **Contraseña de la web**: para cambiarla.
 
 Cada ruta se comprueba al guardarla (que exista, que se pueda escribir y cuánto espacio queda). Cambiar el búfer exige reiniciar Telegarrm, que se hace con el botón «Reiniciar ahora».
+
+La cola recuerda la ruta elegida incluso tras reiniciar. Si se quita esa ruta antes de importar una descarga, esta falla sin enviarse a otra biblioteca; vuelve a configurar la ruta para reintentarla. Quitar una biblioteca de los ajustes no borra sus archivos, pero deja de mostrarlos y revisarlos. Las rutas adicionales no pueden coincidir ni estar unas dentro de otras o de las predeterminadas.
 
 ## Estado
 Si Telegarrm está en marcha, su conexión con Telegram y el inicio de sesión en tu cuenta: teléfono, el código que envía Telegram y, si la tienes, la contraseña de verificación en dos pasos. La sesión se guarda y no hay que repetirlo.

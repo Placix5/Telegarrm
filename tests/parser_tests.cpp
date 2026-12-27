@@ -747,6 +747,7 @@ void testDownloadQueue() {
         download.tags = {"REMUX"};
         download.archive = true;
         download.totalSize = 3000;
+        download.libraryRoot = "/biblioteca/elegida";
         download.parts = {{101, 1, "Hokum.part01.rar", 2000, 0, ""}, {102, 2, "Hokum.part02.rar", 1000, 0, ""}};
 
         const auto first = db.addDownload(download);
@@ -761,6 +762,7 @@ void testDownloadQueue() {
         if (next) {
             CHECK_EQ(static_cast<int>(next->parts.size()), 2);
             CHECK_EQ(next->tags, Strings{"REMUX"});
+            CHECK_EQ(next->libraryRoot, "/biblioteca/elegida");
             CHECK(next->hdr && next->archive);
         }
 
@@ -771,6 +773,7 @@ void testDownloadQueue() {
         next = db.getDownload(first.id);
         CHECK(next && next->status == "queued");
         CHECK(next && next->downloadedSize == 2000);
+        CHECK(next && next->libraryRoot == "/biblioteca/elegida");
         CHECK(next && next->parts[0].localPath == "/tmp/x");
 
         // Cancelada, ya se puede volver a encolar (es otra descarga)
@@ -1815,6 +1818,7 @@ void testLibraryScan() {
     const fs::path base = fs::temp_directory_path() / ("telegarrm_scan_" + std::to_string(::getpid()));
     fs::remove_all(base);
     const fs::path series = base / "series";
+    const fs::path extraSeries = base / "series-extra";
     const fs::path movies = base / "peliculas";
     {
         DbManager db((base / "test.db").string());
@@ -1822,7 +1826,10 @@ void testLibraryScan() {
         AppSettings settings;
         settings.seriesDir = series.string();
         settings.moviesDir = movies.string();
+        settings.extraSeriesDirs = {extraSeries.string()};
         CHECK(saveSettings(db, settings));
+        CHECK(libraryRoots(loadSettings(db), "series") == (Strings{series.string(), extraSeries.string()}));
+        CHECK(libraryRoots(loadSettings(db), "movie") == (Strings{movies.string()}));
 
         // Sigue en su sitio
         const fs::path kept = series / "Serie (2020)" / "Season 01" / "Serie S01E01 - 1080p.mkv";
@@ -1830,7 +1837,7 @@ void testLibraryScan() {
         // Carpeta renombrada a mano (mismo nombre de archivo)
         const fs::path movedFrom = series / "Boku no Hero Academia (2025)" / "Season 04" / "Boku no Hero Academia S04E01 - 720p.mkv";
         const fs::path movedTo =
-            series / "My Hero Academia (2016) [tmdbid-65930]" / "Season 04" / "Boku no Hero Academia S04E01 - 720p.mkv";
+            extraSeries / "My Hero Academia (2016) [tmdbid-65930]" / "Season 04" / "Boku no Hero Academia S04E01 - 720p.mkv";
         writeFile(movedTo, 10, 'b');
         // Película movida y renombrada a la carpeta de su obra
         const fs::path renamedFrom = movies / "AV-1 (2022) [tmdbid-912268]" / "AV-1 (2022) - 1080p.mkv";
@@ -1875,7 +1882,7 @@ void testLibraryScan() {
         CHECK(scan.missing.size() == 1 && scan.missing[0].id == goneId);
         CHECK(db.getDownload(keptId)->status == "completed");
         CHECK(db.getDownload(movedId)->libraryFiles == Strings{movedTo.string()});
-        CHECK_EQ(db.getDownload(movedId)->libraryPath, (series / "My Hero Academia (2016) [tmdbid-65930]").string());
+        CHECK_EQ(db.getDownload(movedId)->libraryPath, (extraSeries / "My Hero Academia (2016) [tmdbid-65930]").string());
         CHECK(db.getDownload(renamedId)->libraryFiles == Strings{renamedTo.string()});
         CHECK_EQ(db.getDownload(goneId)->status, "deleted");
         const auto activity = db.listActivity(10, 0);
@@ -1898,11 +1905,13 @@ void testLibraryBrowseAndDelete() {
     fs::remove_all(base);
     const fs::path series = base / "series";
     const fs::path movies = base / "peliculas";
+    const fs::path extraSeries = base / "series-extra";
     const fs::path outside = base / "fuera";
     const fs::path work = series / "Serie (2020) [tmdbid-123]";
     writeFile(work / "Season 01" / "Serie S01E01 - 1080p.mkv", 100, 'a');
     writeFile(work / "Season 01" / "Serie S01E01 - 1080p.Spanish.srt", 5, 'b');
     writeFile(work / "Season 02" / "Serie S02E01 - 720p.mkv", 50, 'c');
+    writeFile(extraSeries / work.filename() / "Season 01" / "otra.mkv", 15, 'g');
     writeFile(work / ".telegarrm-import-7" / "temporal.mkv", 9, 'd');  // Importación en curso: no se lista
     writeFile(movies / "Peli (2021)" / "Peli (2021) - 4K HDR.mkv", 200, 'e');
     writeFile(outside / "ajeno.mkv", 10, 'f');
@@ -1941,6 +1950,7 @@ void testLibraryBrowseAndDelete() {
         AppSettings settings;
         settings.seriesDir = series.string();
         settings.moviesDir = movies.string();
+        settings.extraSeriesDirs = {extraSeries.string()};
         CHECK(saveSettings(db, settings));
         DbManager::Download download;
         download.chatId = -500;
@@ -1961,6 +1971,10 @@ void testLibraryBrowseAndDelete() {
         // Fuera de la biblioteca: no se borra nada
         auto deletion = downloads.deleteFromLibrary("series", work.filename().string(), {"../../fuera/ajeno.mkv"});
         CHECK(!deletion.ok && fs::exists(outside / "ajeno.mkv"));
+        deletion = downloads.deleteFromLibrary("series", work.filename().string(), {""}, outside.string());
+        CHECK(!deletion.ok && fs::exists(outside / "ajeno.mkv"));
+        deletion = downloads.deleteFromLibrary("series", work.filename().string(), {""}, extraSeries.string());
+        CHECK(deletion.ok && deletion.files == 1 && fs::exists(work / "Season 01" / "Serie S01E01 - 1080p.mkv"));
         // Una temporada: sus archivos y su carpeta; la descarga pasa a «Borrada»
         deletion = downloads.deleteFromLibrary("series", work.filename().string(), {"Season 01"});
         CHECK(deletion.ok && deletion.files == 2 && deletion.bytes == 105 && deletion.downloads == 1);

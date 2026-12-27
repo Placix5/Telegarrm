@@ -735,9 +735,8 @@ bool Tracker::evaluate() {
         }
 
         // Lo descargado y lo que ya está en la biblioteca (aunque venga de un canal que ya no se vigila)
-        const std::string root = item.kind == "series" ? settings.seriesDir : settings.moviesDir;
         const std::vector<tracking::Owned> owned = tracking::ownedVersions(
-            item, ownedByItem, library::videosOnDisk(root, tracking::workInfo(item, metadata_)), origins);
+            item, ownedByItem, library::videosOnDisk(libraryRoots(settings, item.kind), tracking::workInfo(item, metadata_)), origins);
 
         // Antes de decidir, la calidad real de lo que podría pedir (D-042): leer el principio de cada
         // archivo cuesta un segundo y evita fiarse del nombre
@@ -773,6 +772,8 @@ bool Tracker::evaluate() {
 void Tracker::enqueue(const DbManager::Follow& follow, const Catalog::Item& item, const tracking::Action& action) {
     const Catalog::Release& release = item.releases[action.release];
     DbManager::Download download = makeDownload(item, release);
+    const auto roots = libraryRoots(loadSettings(db_), item.kind);
+    download.libraryRoot = roots.empty() ? "" : roots.front();
     download.origin = "auto";
     download.followId = follow.id;
     download.replaces = action.replaces;

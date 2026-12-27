@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <vector>
 
 class DbManager;
 
@@ -14,6 +15,8 @@ struct AppSettings {
     // Bibliotecas finales (para Jellyfin)
     std::string moviesDir;
     std::string seriesDir;
+    std::vector<std::string> extraMoviesDirs;
+    std::vector<std::string> extraSeriesDirs;
     // Espacio que debe quedar libre tras cada descarga
     std::int64_t minFreeBytes = 2'000'000'000;
     // Al mejorar una versión (seguimiento, D-037): conservar la anterior en vez de borrarla
@@ -22,6 +25,7 @@ struct AppSettings {
 
 AppSettings loadSettings(DbManager& db);
 bool saveSettings(DbManager& db, const AppSettings& settings);
+std::vector<std::string> libraryRoots(const AppSettings& settings, const std::string& kind);
 
 // Comprobación de una ruta: que sea absoluta, exista, sea una carpeta y el servicio pueda escribir
 // en ella (se crea y se borra un fichero de prueba: con el aislamiento de systemd, los permisos del

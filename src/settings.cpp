@@ -8,10 +8,12 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <string>
 #include <system_error>
 
 #include "db_manager.hpp"
+#include <nlohmann/json.hpp>
 
 namespace {
 
@@ -20,6 +22,29 @@ constexpr const char* kMoviesDir = "library_movies_dir";
 constexpr const char* kSeriesDir = "library_series_dir";
 constexpr const char* kMinFreeBytes = "min_free_bytes";
 constexpr const char* kKeepReplaced = "keep_replaced";
+constexpr const char* kExtraMoviesDirs = "library_extra_movies_dirs";
+constexpr const char* kExtraSeriesDirs = "library_extra_series_dirs";
+
+std::vector<std::string> loadExtraDirs(DbManager& db, const char* key) {
+    const auto text = db.getSetting(key);
+    if (!text) {
+        return {};
+    }
+    const auto json = nlohmann::json::parse(*text, nullptr, false);
+    if (!json.is_array()) {
+        std::cerr << "[Ajustes] Lista de bibliotecas inválida: " << key << std::endl;
+        return {};
+    }
+    std::vector<std::string> result;
+    for (const auto& value : json) {
+        if (!value.is_string()) {
+            std::cerr << "[Ajustes] Ruta de biblioteca inválida: " << key << std::endl;
+            return {};
+        }
+        result.push_back(value.get<std::string>());
+    }
+    return result;
+}
 
 }  // namespace
 
@@ -28,6 +53,8 @@ AppSettings loadSettings(DbManager& db) {
     settings.downloadDir = db.getSetting(kDownloadDir).value_or("");
     settings.moviesDir = db.getSetting(kMoviesDir).value_or("");
     settings.seriesDir = db.getSetting(kSeriesDir).value_or("");
+    settings.extraMoviesDirs = loadExtraDirs(db, kExtraMoviesDirs);
+    settings.extraSeriesDirs = loadExtraDirs(db, kExtraSeriesDirs);
     if (const auto minFree = db.getSetting(kMinFreeBytes)) {
         try {
             settings.minFreeBytes = std::stoll(*minFree);
@@ -42,8 +69,24 @@ AppSettings loadSettings(DbManager& db) {
 bool saveSettings(DbManager& db, const AppSettings& settings) {
     return db.setSetting(kDownloadDir, settings.downloadDir) && db.setSetting(kMoviesDir, settings.moviesDir) &&
            db.setSetting(kSeriesDir, settings.seriesDir) &&
+           db.setSetting(kExtraMoviesDirs, nlohmann::json(settings.extraMoviesDirs).dump()) &&
+           db.setSetting(kExtraSeriesDirs, nlohmann::json(settings.extraSeriesDirs).dump()) &&
            db.setSetting(kMinFreeBytes, std::to_string(settings.minFreeBytes)) &&
            db.setSetting(kKeepReplaced, settings.keepReplaced ? "1" : "0");
+}
+
+std::vector<std::string> libraryRoots(const AppSettings& settings, const std::string& kind) {
+    if (kind != "movie" && kind != "series") {
+        return {};
+    }
+    const std::string& primary = kind == "series" ? settings.seriesDir : settings.moviesDir;
+    std::vector<std::string> roots;
+    if (!primary.empty()) {
+        roots.push_back(primary);
+    }
+    const auto& extra = kind == "series" ? settings.extraSeriesDirs : settings.extraMoviesDirs;
+    roots.insert(roots.end(), extra.begin(), extra.end());
+    return roots;
 }
 
 std::optional<bool> canRename(const std::string& fromDir, const std::string& toDir) {

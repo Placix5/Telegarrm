@@ -414,7 +414,13 @@ DownloadManager::Outcome DownloadManager::importToLibrary(DbManager::Download& d
     for (const DbManager::DownloadPart& part : download.parts) {
         request.parts.push_back(part.localPath);
     }
-    request.libraryRoot = download.kind == "series" ? settings.seriesDir : settings.moviesDir;
+    const auto roots = libraryRoots(settings, download.kind);
+    request.libraryRoot = download.libraryRoot.empty() ? (roots.empty() ? "" : roots.front()) : download.libraryRoot;
+    if (!download.libraryRoot.empty() &&
+        std::find(roots.begin(), roots.end(), download.libraryRoot) == roots.end()) {
+        error = "La biblioteca elegida ya no está configurada";
+        return Outcome::Failed;
+    }
     request.minFreeBytes = settings.minFreeBytes;
     // Un episodio sustituye siempre a las otras versiones del mismo episodio; una película, solo si es
     // una mejora del seguimiento (a mano se pueden tener varias versiones, D-041)
@@ -480,13 +486,15 @@ DownloadManager::LibraryScan DownloadManager::scanLibrary() {
 }
 
 DownloadManager::LibraryDeletion DownloadManager::deleteFromLibrary(const std::string& kind, const std::string& folder,
-                                                                    const std::vector<std::string>& paths) {
+                                                                    const std::vector<std::string>& paths,
+                                                                    const std::string& libraryRoot) {
     namespace fs = std::filesystem;
     std::lock_guard<std::mutex> lock(libraryMutex_);
     LibraryDeletion result;
     const AppSettings settings = loadSettings(db_);
-    const std::string root = kind == "series" ? settings.seriesDir : kind == "movie" ? settings.moviesDir : "";
-    if (root.empty()) {
+    const auto roots = libraryRoots(settings, kind);
+    const std::string root = libraryRoot.empty() ? (roots.empty() ? "" : roots.front()) : libraryRoot;
+    if (root.empty() || std::find(roots.begin(), roots.end(), root) == roots.end()) {
         result.error = "Biblioteca desconocida";
         return result;
     }
@@ -507,7 +515,7 @@ DownloadManager::LibraryDeletion DownloadManager::deleteFromLibrary(const std::s
     for (const std::string& file : files) {
         sizes[file] = static_cast<std::int64_t>(fs::file_size(file, ec));
     }
-    result.files = library::removeFiles(files, {settings.seriesDir, settings.moviesDir}, {});
+    result.files = library::removeFiles(files, {root}, {});
     for (const auto& [file, size] : sizes) {
         if (!fs::exists(file, ec)) {
             result.bytes += size;
@@ -559,7 +567,10 @@ DownloadManager::LibraryScan DownloadManager::scanLocked(bool logEach) {
     bool indexed = false;
     const auto index = [&]() {
         indexed = true;
-        for (const std::string& root : {settings.seriesDir, settings.moviesDir}) {
+        auto roots = libraryRoots(settings, "series");
+        const auto movies = libraryRoots(settings, "movie");
+        roots.insert(roots.end(), movies.begin(), movies.end());
+        for (const std::string& root : roots) {
             if (root.empty() || !fs::is_directory(root, ec)) {
                 continue;
             }
@@ -608,17 +619,18 @@ DownloadManager::LibraryScan DownloadManager::scanLocked(bool logEach) {
         // 2) Renombrada: en la carpeta de su obra, un vídeo del mismo episodio (en películas, con su
         //    calidad si hay varios) que no sea de otra descarga
         if (found.empty()) {
-            const std::string root = download.kind == "series" ? settings.seriesDir : settings.moviesDir;
             const library::WorkInfo work = workInfo_(download);
             std::string best;
-            for (const library::DiskVideo& video : library::videosOnDisk(root, work)) {
-                const bool sameEpisode = download.kind != "series" ||
-                                         (video.season == download.season && video.episode == download.episode);
-                if (!sameEpisode || claimed.count(video.path)) {
-                    continue;
-                }
-                if (best.empty() || video.quality == download.quality) {
-                    best = video.path;
+            for (const std::string& root : libraryRoots(settings, download.kind)) {
+                for (const library::DiskVideo& video : library::videosOnDisk(root, work)) {
+                    const bool sameEpisode = download.kind != "series" ||
+                                             (video.season == download.season && video.episode == download.episode);
+                    if (!sameEpisode || claimed.count(video.path)) {
+                        continue;
+                    }
+                    if (best.empty() || video.quality == download.quality) {
+                        best = video.path;
+                    }
                 }
             }
             if (!best.empty()) {
@@ -732,7 +744,10 @@ std::string DownloadManager::replaceOlder(const DbManager::Download& download, c
     if (!settings.keepReplaced) {
         unknownFiles = std::any_of(older.begin(), older.end(),
                                    [](const DbManager::Download& old) { return old.libraryFiles.empty(); });
-        removed = library::removeFiles(files, {settings.moviesDir, settings.seriesDir}, download.libraryFiles);
+        auto roots = libraryRoots(settings, "movie");
+        const auto series = libraryRoots(settings, "series");
+        roots.insert(roots.end(), series.begin(), series.end());
+        removed = library::removeFiles(files, roots, download.libraryFiles);
         // Si la anterior tenía el mismo nombre, la nueva se llamaba "... (2)": recupera el nombre (D-058)
         const std::vector<std::string> named = library::restoreNames(download.libraryFiles);
         if (named != download.libraryFiles) {

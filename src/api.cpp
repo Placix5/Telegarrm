@@ -621,7 +621,7 @@ void registerCatalogRoutes(httplib::Server& server, DbManager& db, TelegramClien
         // Lo que se tiene: descargas y vídeos que ya están en la biblioteca (D-041)
         const AppSettings settings = loadSettings(db);
         const std::vector<library::DiskVideo> disk = library::videosOnDisk(
-            item->kind == "series" ? settings.seriesDir : settings.moviesDir, tracking::workInfo(*item, metadata));
+            libraryRoots(settings, item->kind), tracking::workInfo(*item, metadata));
         const std::vector<tracking::Owned> owned =
             tracking::ownedVersions(*item, tracking::ownedByItem(catalog, db.listDownloads()), disk);
         const tracking::Probes probes = db.listProbes();
@@ -745,11 +745,30 @@ Json downloadJson(const DbManager::Download& d, const std::optional<DownloadMana
             {"status", d.status},
             {"error", nullable(d.error)},
             {"library_path", nullable(d.libraryPath)},
+            {"library_root", nullable(d.libraryRoot)},
             {"origin", d.origin},
             {"follow_id", d.followId ? Json(*d.followId) : Json(nullptr)},
             {"replaces", d.replaces},
             {"created_at", d.createdAt},
             {"updated_at", d.updatedAt}};
+}
+
+std::optional<std::string> downloadRoot(const Json& body, const AppSettings& settings, const std::string& kind,
+                                        httplib::Response& res) {
+    const auto roots = libraryRoots(settings, kind);
+    if (!body.contains("library_root")) {
+        return roots.empty() ? std::string() : roots.front();
+    }
+    if (!body["library_root"].is_string()) {
+        sendError(res, 400, "La biblioteca elegida debe ser una ruta");
+        return std::nullopt;
+    }
+    const std::string root = body["library_root"].get<std::string>();
+    if (std::find(roots.begin(), roots.end(), root) == roots.end()) {
+        sendError(res, 400, "La biblioteca elegida no está configurada para este contenido");
+        return std::nullopt;
+    }
+    return root;
 }
 
 void registerProbeRoutes(httplib::Server& server, Catalog& catalog, ReleaseProber& prober) {
@@ -798,7 +817,13 @@ void registerDownloadRoutes(httplib::Server& server, DbManager& db, Catalog& cat
         // Con la calidad comprobada del archivo, si se ha mirado (D-042)
         const Catalog::Item effective = tracking::applyProbes(*ref->item, db.listProbes());
         const auto index = static_cast<std::size_t>(ref->release - ref->item->releases.data());
-        const DbManager::AddDownloadResult added = db.addDownload(makeDownload(effective, effective.releases[index]));
+        const auto root = downloadRoot(body, loadSettings(db), effective.kind, res);
+        if (!root) {
+            return;
+        }
+        DbManager::Download download = makeDownload(effective, effective.releases[index]);
+        download.libraryRoot = *root;
+        const DbManager::AddDownloadResult added = db.addDownload(download);
         if (added.duplicate) {
             sendJson(res, 409, {{"error", "Ya está en la cola, descargándose o descargado"}, {"id", added.id}});
             return;
@@ -1053,9 +1078,13 @@ void registerFollowRoutes(httplib::Server& server, DbManager& db, Catalog& catal
             return;
         }
         const AppSettings settings = loadSettings(db);
+        const auto root = downloadRoot(body, settings, "series", res);
+        if (!root) {
+            return;
+        }
         const std::vector<tracking::Owned> owned = tracking::ownedVersions(
             *item, tracking::ownedByItem(catalog, db.listDownloads()),
-            library::videosOnDisk(settings.seriesDir, tracking::workInfo(*item, metadata)));
+            library::videosOnDisk(libraryRoots(settings, "series"), tracking::workInfo(*item, metadata)));
         // Con la calidad comprobada de cada archivo, si se ha mirado (D-042)
         const Catalog::Item effective = tracking::applyProbes(*item, db.listProbes());
         const std::vector<std::size_t> chosen = tracking::missingEpisodes(effective, owned, *maxQuality);
@@ -1069,11 +1098,11 @@ void registerFollowRoutes(httplib::Server& server, DbManager& db, Catalog& catal
         }
 
         // Que quepa en la biblioteca de series con el margen de los ajustes (se importan de una en una)
-        if (settings.seriesDir.empty()) {
+        if (root->empty()) {
             sendError(res, 409, "Define la biblioteca de series en Ajustes");
             return;
         }
-        const PathCheck library = checkPath(settings.seriesDir);
+        const PathCheck library = checkPath(*root);
         if (library.ok && library.freeBytes < total + settings.minFreeBytes) {
             sendError(res, 409, "No cabe en la biblioteca de series: hacen falta " + formatGigabytes(total) + " (más " +
                                     formatGigabytes(settings.minFreeBytes) + " de margen) y quedan " +
@@ -1085,7 +1114,9 @@ void registerFollowRoutes(httplib::Server& server, DbManager& db, Catalog& catal
         std::int64_t size = 0;
         for (const std::size_t index : chosen) {
             const Catalog::Release& release = effective.releases[index];
-            if (db.addDownload(makeDownload(effective, release)).ok) {
+            DbManager::Download download = makeDownload(effective, release);
+            download.libraryRoot = *root;
+            if (db.addDownload(download).ok) {
                 ++queued;
                 size += release.size;
             }
@@ -1231,6 +1262,24 @@ std::string normalizePath(const std::string& path) {
     return normal;
 }
 
+std::optional<bool> overlappingLibraryRoots(const std::string& first, const std::string& second) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const fs::path a = fs::weakly_canonical(first, ec);
+    if (ec) {
+        return std::nullopt;
+    }
+    const fs::path b = fs::weakly_canonical(second, ec);
+    if (ec) {
+        return std::nullopt;
+    }
+    const auto contains = [](const fs::path& parent, const fs::path& child) {
+        const fs::path relative = child.lexically_relative(parent);
+        return !relative.empty() && *relative.begin() != "..";
+    };
+    return contains(a, b) || contains(b, a);
+}
+
 Json pathCheckJson(const PathCheck& check) {
     return {{"ok", check.ok}, {"error", nullable(check.error)}, {"free_bytes", check.freeBytes}};
 }
@@ -1257,10 +1306,26 @@ Json settingsJson(DbManager& db, const ApiServices& services) {
             sameFilesystem = sameFilesystem.is_null() ? Json(*same) : Json(sameFilesystem.get<bool>() && *same);
         }
     }
+    for (const auto& path : settings.extraMoviesDirs) {
+        const PathCheck library = checkPath(path);
+        const auto same = download.ok && library.ok ? canRename(downloadPath, path) : std::nullopt;
+        if (same) {
+            sameFilesystem = sameFilesystem.is_null() ? Json(*same) : Json(sameFilesystem.get<bool>() && *same);
+        }
+    }
+    for (const auto& path : settings.extraSeriesDirs) {
+        const PathCheck library = checkPath(path);
+        const auto same = download.ok && library.ok ? canRename(downloadPath, path) : std::nullopt;
+        if (same) {
+            sameFilesystem = sameFilesystem.is_null() ? Json(*same) : Json(sameFilesystem.get<bool>() && *same);
+        }
+    }
 
     return {{"download_dir", settings.downloadDir},
             {"movies_dir", settings.moviesDir},
             {"series_dir", settings.seriesDir},
+            {"extra_movies_dirs", settings.extraMoviesDirs},
+            {"extra_series_dirs", settings.extraSeriesDirs},
             {"min_free_bytes", settings.minFreeBytes},
             {"keep_replaced", settings.keepReplaced},
             {"default_download_dir", kDefaultDownloadDir},
@@ -1306,6 +1371,63 @@ void registerSettingsRoutes(httplib::Server& server, DbManager& db, const ApiSer
                 }
             }
             *target = path;
+        }
+        for (const auto& [field, target] : {
+                 std::pair<const char*, std::vector<std::string>*>{"extra_movies_dirs", &settings.extraMoviesDirs},
+                 std::pair<const char*, std::vector<std::string>*>{"extra_series_dirs", &settings.extraSeriesDirs}}) {
+            if (!body.contains(field)) {
+                continue;
+            }
+            if (!body[field].is_array()) {
+                fieldErrors[field] = "Debe ser una lista de rutas";
+                continue;
+            }
+            std::vector<std::string> paths;
+            for (const Json& value : body[field]) {
+                if (!value.is_string()) {
+                    fieldErrors[field] = "Todas las rutas deben ser texto";
+                    break;
+                }
+                const std::string path = normalizePath(value.get<std::string>());
+                const PathCheck check = checkPath(path);
+                if (!check.ok) {
+                    fieldErrors[field] = (path.empty() ? std::string("Ruta vacía") : path + ": " + check.error);
+                    break;
+                }
+                paths.push_back(path);
+            }
+            if (!fieldErrors.contains(field)) {
+                *target = std::move(paths);
+            }
+        }
+        for (const auto& [field, kind] : {std::pair<const char*, const char*>{"extra_movies_dirs", "movie"},
+                                          std::pair<const char*, const char*>{"extra_series_dirs", "series"}}) {
+            const auto roots = libraryRoots(settings, kind);
+            const std::set<std::string> unique(roots.begin(), roots.end());
+            if (unique.size() != roots.size()) {
+                fieldErrors[field] = "No se puede repetir una ruta de biblioteca";
+            }
+        }
+        std::vector<std::string> roots;
+        if (!settings.moviesDir.empty()) roots.push_back(settings.moviesDir);
+        if (!settings.seriesDir.empty()) roots.push_back(settings.seriesDir);
+        for (const auto& [field, extra] : {
+                 std::pair<const char*, const std::vector<std::string>*>{"extra_movies_dirs", &settings.extraMoviesDirs},
+                 std::pair<const char*, const std::vector<std::string>*>{"extra_series_dirs", &settings.extraSeriesDirs}}) {
+            for (const std::string& path : *extra) {
+                for (const std::string& root : roots) {
+                    const auto overlap = overlappingLibraryRoots(path, root);
+                    if (!overlap) {
+                        fieldErrors[field] = "No se pudieron comprobar las rutas de biblioteca";
+                        break;
+                    }
+                    if (*overlap) {
+                        fieldErrors[field] = "Las bibliotecas no pueden coincidir ni estar unas dentro de otras";
+                        break;
+                    }
+                }
+                roots.push_back(path);
+            }
         }
         if (body.contains("min_free_gb")) {
             const Json& value = body["min_free_gb"];
@@ -1385,41 +1507,45 @@ void registerLibraryRoutes(httplib::Server& server, DbManager& db, Catalog& cata
                                 {"followed", followed}});
         }
         Json result = {{"series_dir", settings.seriesDir}, {"movies_dir", settings.moviesDir}};
-        for (const auto& [kind, root, type] : {std::make_tuple("series", settings.seriesDir, "tv"),
-                                               std::make_tuple("movie", settings.moviesDir, "movie")}) {
+        for (const auto& [kind, type] : {std::make_pair("series", "tv"), std::make_pair("movie", "movie")}) {
             Json works = Json::array();
-            for (const library::LibraryWork& work : library::listLibrary(root)) {
-                std::map<int, std::set<int>> seasons;
-                std::map<int, std::int64_t> seasonSizes;
-                int videos = 0;
-                for (const library::LibraryFile& file : work.files) {
-                    videos += file.video ? 1 : 0;
-                    if (file.video && file.episode > 0) {
-                        for (int episode = file.episode; episode <= std::max(file.episode, file.episodeEnd); ++episode) {
-                            seasons[file.season].insert(episode);
+            for (const std::string& root : libraryRoots(settings, kind)) {
+                for (const library::LibraryWork& work : library::listLibrary(root)) {
+                    std::map<int, std::set<int>> seasons;
+                    std::map<int, std::int64_t> seasonSizes;
+                    int videos = 0;
+                    for (const library::LibraryFile& file : work.files) {
+                        videos += file.video ? 1 : 0;
+                        if (file.video && file.episode > 0) {
+                            for (int episode = file.episode; episode <= std::max(file.episode, file.episodeEnd); ++episode) {
+                                seasons[file.season].insert(episode);
+                            }
+                        }
+                        if (file.episode > 0) {
+                            seasonSizes[file.season] += file.size;
                         }
                     }
-                    if (file.episode > 0) {
-                        seasonSizes[file.season] += file.size;
+                    Json seasonList = Json::array();
+                    for (const auto& [season, episodes] : seasons) {
+                        seasonList.push_back({{"season", season}, {"episodes", episodes.size()}, {"size", seasonSizes[season]}});
                     }
+                    const auto item = work.tmdbId > 0 ? byTmdb.find({type, work.tmdbId}) : byTmdb.end();
+                    works.push_back({{"folder", work.folder},
+                                     {"library_root", root},
+                                     {"title", work.title},
+                                     {"year", work.year ? Json(*work.year) : Json(nullptr)},
+                                     {"tmdb_id", work.tmdbId > 0 ? Json(work.tmdbId) : Json(nullptr)},
+                                     {"size", work.size},
+                                     {"files", work.files.size()},
+                                     {"videos", videos},
+                                     {"seasons", seasonList},
+                                     {"item", item != byTmdb.end() ? item->second : Json(nullptr)}});
                 }
-                Json seasonList = Json::array();
-                for (const auto& [season, episodes] : seasons) {
-                    seasonList.push_back({{"season", season}, {"episodes", episodes.size()}, {"size", seasonSizes[season]}});
-                }
-                const auto item = work.tmdbId > 0 ? byTmdb.find({type, work.tmdbId}) : byTmdb.end();
-                works.push_back({{"folder", work.folder},
-                                 {"title", work.title},
-                                 {"year", work.year ? Json(*work.year) : Json(nullptr)},
-                                 {"tmdb_id", work.tmdbId > 0 ? Json(work.tmdbId) : Json(nullptr)},
-                                 {"size", work.size},
-                                 {"files", work.files.size()},
-                                 {"videos", videos},
-                                 {"seasons", seasonList},
-                                 {"item", item != byTmdb.end() ? item->second : Json(nullptr)}});
             }
             result[std::string(kind) == "series" ? "series" : "movies"] = works;
         }
+        result["series_roots"] = libraryRoots(settings, "series");
+        result["movies_roots"] = libraryRoots(settings, "movie");
         sendJson(res, 200, result);
     });
 
@@ -1427,7 +1553,13 @@ void registerLibraryRoutes(httplib::Server& server, DbManager& db, Catalog& cata
     server.Get("/api/library/files", [&db](const httplib::Request& req, httplib::Response& res) {
         const AppSettings settings = loadSettings(db);
         const std::string kind = req.get_param_value("kind");
-        const std::string root = kind == "series" ? settings.seriesDir : kind == "movie" ? settings.moviesDir : "";
+        const auto roots = libraryRoots(settings, kind);
+        const std::string requested = req.get_param_value("library_root");
+        const std::string root = requested.empty() ? (roots.empty() ? "" : roots.front()) : requested;
+        if (std::find(roots.begin(), roots.end(), root) == roots.end()) {
+            sendError(res, 404, "Biblioteca desconocida");
+            return;
+        }
         const auto work = root.empty() ? std::nullopt : library::libraryWork(root, req.get_param_value("folder"));
         if (!work) {
             sendError(res, 404, "Esa carpeta no está en la biblioteca");
@@ -1463,8 +1595,12 @@ void registerLibraryRoutes(httplib::Server& server, DbManager& db, Catalog& cata
         if (!requireCatalogReady(db, catalog, res)) {
             return;
         }
+        if (body.contains("library_root") && !body["library_root"].is_string()) {
+            sendError(res, 400, "Biblioteca no válida");
+            return;
+        }
         const DownloadManager::LibraryDeletion deletion =
-            downloads.deleteFromLibrary(kind, body.value("folder", ""), paths);
+            downloads.deleteFromLibrary(kind, body.value("folder", ""), paths, body.value("library_root", ""));
         if (!deletion.ok) {
             sendError(res, deletion.error.rfind("No está", 0) == 0 ? 404 : 409, deletion.error);
             return;

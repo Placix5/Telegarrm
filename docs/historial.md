@@ -2,6 +2,10 @@
 
 Del más reciente al más antiguo. Los números D-0XX enlazan al [registro de decisiones](DECISIONS.md), que explica el porqué de cada cambio. Los canales reales de las pruebas aparecen con nombres genéricos (*Canal Principal*, Canal Anime).
 
+## Varias bibliotecas
+- Se pueden configurar bibliotecas adicionales de películas y series y elegir el destino al descargar. La cola conserva la elección; el seguimiento usa la ruta predeterminada ([D-061](DECISIONS.md)).
+- La vista, el borrado y la revisión de la biblioteca tienen en cuenta todas las rutas configuradas.
+
 ## RAR y 7z por dentro
 - Telegarrm también sabe qué vídeos lleva cada RAR y cada 7z de una serie sin descargarlo ([D-060](DECISIONS.md)): en los RAR va de cabecera en cabecera, y en los 7z lee su índice con 7-Zip. Solo pide unos kB de cada uno.
 - Packs de temporada en RAR por volúmenes («.part01.rar»): *Carrie*, *School Spirits*, *Crystal Lake*, *Código Lyoko* y los «1ª Temporada» de Canal Anime pasan a mostrar sus episodios exactos.

@@ -612,6 +612,15 @@ std::string findWorkFolder(const std::string& root, const WorkInfo& work) {
     return "";
 }
 
+std::vector<DiskVideo> videosOnDisk(const std::vector<std::string>& roots, const WorkInfo& work) {
+    std::vector<DiskVideo> videos;
+    for (const auto& root : roots) {
+        auto found = videosOnDisk(root, work);
+        videos.insert(videos.end(), found.begin(), found.end());
+    }
+    return videos;
+}
+
 std::vector<DiskVideo> videosOnDisk(const std::string& root, const WorkInfo& work) {
     std::vector<DiskVideo> videos;
     const std::string folder = findWorkFolder(root, work);

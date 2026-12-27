@@ -78,7 +78,7 @@ public:
         int downloads = 0;         // Descargas que pasan a "deleted"
     };
     LibraryDeletion deleteFromLibrary(const std::string& kind, const std::string& folder,
-                                      const std::vector<std::string>& paths);
+                                      const std::vector<std::string>& paths, const std::string& libraryRoot = "");
 
 private:
     enum class Outcome { Completed, Failed, Cancelled, Stopped };
