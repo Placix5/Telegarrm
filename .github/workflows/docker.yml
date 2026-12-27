@@ -1,6 +1,6 @@
 # Imagen de Docker de Telegarrm (docs/DECISIONS.md, D-054): con cada push a main se compila (y se
 # pasan los tests) para x86_64 y ARM64, cada una en una máquina de su arquitectura (TDLib emulado
-# tardaría horas), y se publica en GitHub Container Registry como ghcr.io/harverrto/telegarrm.
+# tardaría horas), y se publica en GitHub Container Registry como ghcr.io/placix5/telegarrm.
 # No usa ningún secreto propio: solo el token que GitHub da a cada ejecución para publicar paquetes.
 name: Imagen de Docker
 
@@ -15,7 +15,7 @@ permissions:
   packages: write
 
 env:
-  IMAGE: ghcr.io/harverrto/telegarrm
+  IMAGE: ghcr.io/placix5/telegarrm
 
 jobs:
   build:
